@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\Admin\AdminDashboardController;
 use App\Http\Controllers\Api\Admin\AdminKycController;
 use App\Http\Controllers\Api\Admin\AdminMemberController;
+use App\Http\Controllers\Api\Admin\AdminMembershipController;
 use App\Http\Controllers\Api\Admin\AdminPaymentGatewayController;
 use App\Http\Controllers\Api\Admin\AdminRoleController;
 use App\Http\Controllers\Api\Admin\AdminSettingsController;
@@ -10,9 +11,10 @@ use App\Http\Controllers\Api\AnnouncementController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\KycController;
-use App\Http\Controllers\Api\MemberDirectoryController;
+use App\Http\Controllers\Api\MembershipController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\PaymentWebhookController;
+use App\Http\Controllers\Api\PublicSettingsController;
 use App\Http\Controllers\Api\PushController;
 use App\Http\Controllers\Api\ReferralController;
 use App\Http\Controllers\Api\RegistrationController;
@@ -79,7 +81,7 @@ Route::prefix('v1')->group(function () {
 
     /* Public so the branding the dashboard edits reaches an unauthenticated
        visitor. Design tokens only - never a credential. */
-    Route::get('/public/settings', [\App\Http\Controllers\Api\PublicSettingsController::class, 'index']);
+    Route::get('/public/settings', [PublicSettingsController::class, 'index']);
 
     /* --------------------------- Authenticated --------------------------- */
 
@@ -128,9 +130,12 @@ Route::prefix('v1')->group(function () {
 
         Route::get('/referrals', [ReferralController::class, 'index']);
 
-        /* The cooperative directory - name, number and face, nothing else. */
-        Route::get('/members', [MemberDirectoryController::class, 'index']);
-        Route::get('/members/{id}/photo', [MemberDirectoryController::class, 'photo']);
+        /* The membership listing - name, number and face, nothing else.
+           `principals` is registered ahead of the parameterised photo route
+           so it can never be read as a member id. */
+        Route::get('/members', [MembershipController::class, 'index']);
+        Route::get('/members/principals', [MembershipController::class, 'principals']);
+        Route::get('/members/{id}/photo', [MembershipController::class, 'photo']);
 
         Route::get('/notifications', [NotificationController::class, 'index']);
         Route::post('/notifications/read', [NotificationController::class, 'markRead']);
@@ -160,6 +165,15 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/members', [AdminMemberController::class, 'index'])
                 ->middleware('permission:member.view');
+
+            /* Which members head the Membership listing, and in what order.
+               Display configuration, but it decides who the cooperative
+               presents as its principals - so it is permission-gated and
+               audited like the membership changes beside it. */
+            Route::get('/membership/principals', [AdminMembershipController::class, 'index'])
+                ->middleware('permission:member.manage');
+            Route::put('/membership/principals', [AdminMembershipController::class, 'update'])
+                ->middleware('permission:member.manage');
             Route::get('/members/{id}', [AdminMemberController::class, 'show'])
                 ->middleware('permission:member.view');
             Route::put('/members/{id}', [AdminMemberController::class, 'update'])

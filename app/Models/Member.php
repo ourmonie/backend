@@ -89,6 +89,16 @@ class Member extends Model
     }
 
     /**
+     * The member's designation as a Principal Member of the directory, if
+     * any. A presentation concern only - see PrincipalMember for why it is
+     * kept off the member record itself.
+     */
+    public function principalRecord(): HasOne
+    {
+        return $this->hasOne(PrincipalMember::class);
+    }
+
+    /**
      * Holds that are still in force: active, and not past their expiry.
      * PRD 20 - holds can be time-boxed, and an expired hold must stop blocking.
      */
