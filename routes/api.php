@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Admin\AdminContentController;
 use App\Http\Controllers\Api\Admin\AdminDashboardController;
 use App\Http\Controllers\Api\Admin\AdminKycController;
 use App\Http\Controllers\Api\Admin\AdminMemberController;
@@ -9,6 +10,7 @@ use App\Http\Controllers\Api\Admin\AdminRoleController;
 use App\Http\Controllers\Api\Admin\AdminSettingsController;
 use App\Http\Controllers\Api\AnnouncementController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\ContentController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\KycController;
 use App\Http\Controllers\Api\MembershipController;
@@ -82,6 +84,13 @@ Route::prefix('v1')->group(function () {
     /* Public so the branding the dashboard edits reaches an unauthenticated
        visitor. Design tokens only - never a credential. */
     Route::get('/public/settings', [PublicSettingsController::class, 'index']);
+
+    /* Page copy and artwork for the front door: the sign-in and registration
+       screens render before any session exists, so this has to be open.
+       Bounded to the `content` group, which is seeded public - the same
+       narrow-by-construction rule as the settings route above. */
+    Route::get('/content', [ContentController::class, 'index']);
+    Route::get('/content/image/{key}', [ContentController::class, 'image']);
 
     /* --------------------------- Authenticated --------------------------- */
 
@@ -216,6 +225,20 @@ Route::prefix('v1')->group(function () {
             Route::put('/settings/{group}', [AdminSettingsController::class, 'update'])
                 ->middleware('permission:settings.general');
             Route::post('/settings/mail/test', [AdminSettingsController::class, 'test'])
+                ->middleware('permission:settings.general');
+
+            /* The content manager: page copy and artwork for the sign-in,
+               registration, dashboard and public screens. Reading needs
+               settings.view like the screens beside it; every write needs
+               settings.general, so a staff member who may only look cannot
+               repoint the front door. */
+            Route::get('/content', [AdminContentController::class, 'index'])
+                ->middleware('permission:settings.view');
+            Route::put('/content', [AdminContentController::class, 'update'])
+                ->middleware('permission:settings.general');
+            Route::post('/content/image', [AdminContentController::class, 'uploadImage'])
+                ->middleware('permission:settings.general');
+            Route::delete('/content/image/{key}', [AdminContentController::class, 'destroyImage'])
                 ->middleware('permission:settings.general');
 
             /* PRD 21 - the payment rails: readiness, key verification and
