@@ -329,6 +329,22 @@ class MembershipTest extends TestCase
         $this->getJson('/api/v1/members?per_page=5000')->assertStatus(422);
     }
 
+    public function test_a_small_page_size_is_accepted(): void
+    {
+        $member = $this->makeMember();
+        $this->makeMember('active', now()->subDays(40)->toDateTimeString());
+
+        Sanctum::actingAs($member->user);
+
+        // The guard is on the ceiling, not the floor: a caller asking for a
+        // short page is doing nothing wrong.
+        $response = $this->getJson('/api/v1/members?per_page=5')->assertOk();
+
+        $this->assertCount(2, $response->json('data'));
+        $this->assertSame(2, $response->json('total'));
+        $this->assertNull($response->json('next_page_url'));
+    }
+
     /* ------------------------- principal management ----------------------- */
 
     public function test_designating_principals_requires_a_session(): void

@@ -30,6 +30,7 @@ class AdminMembershipController extends Controller
             ->orderBy('id')
             ->get()
             ->map(fn (PrincipalMember $record) => [
+                'id' => $record->member?->user_id,
                 'member_id' => $record->member_id,
                 'name' => $record->member?->user?->name,
                 'member_number' => $record->member?->member_number,

@@ -37,7 +37,10 @@ class MembershipController extends Controller
         $data = $request->validate([
             'search' => ['nullable', 'string', 'max:60'],
             'sort' => ['nullable', 'string', 'in:oldest,newest'],
-            'per_page' => ['sometimes', 'integer', 'min:10', 'max:50'],
+            // The ceiling is what stops a caller from pulling the entire
+            // membership into one response; the floor only exists to keep
+            // page sizes sane, so any small page is allowed.
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
         ]);
 
         $search = trim((string) ($data['search'] ?? ''));
