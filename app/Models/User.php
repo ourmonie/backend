@@ -129,6 +129,20 @@ class User extends Authenticatable
     /** @return array<int, string> */
     public function permissionCodes(): array
     {
+        // Super Admin is a wildcard, not a list. Expanding it here rather
+        // than at seed time keeps the session payload the client gates on
+        // in step with `hasPermission()`: a permission introduced by a later
+        // migration reaches every screen immediately, without the role first
+        // having to be re-seeded, and the two can never disagree about what
+        // a Super Admin may open.
+        if ($this->hasRole(Role::SUPER_ADMIN)) {
+            return Permission::query()
+                ->orderBy('code')
+                ->pluck('code')
+                ->values()
+                ->all();
+        }
+
         return $this->roleGraph()
             ->flatMap(fn (Role $role) => $role->permissions->pluck('code'))
             ->unique()

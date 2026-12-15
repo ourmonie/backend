@@ -36,6 +36,8 @@ class RbacSeeder extends Seeder
         ['transaction.view', 'Review transactions', 'finance', 'Inspect member transactions and their ledger entries.'],
         ['withdrawal.review', 'Review withdrawals', 'finance', 'Review and approve withdrawals requiring authorisation.'],
         ['reconciliation.view', 'Review reconciliation', 'finance', 'See payment reconciliation and discrepancies.'],
+        ['payment.view', 'View bank transfers', 'finance', 'Read manual bank transfer requests, their receipts and review state.'],
+        ['payment.review', 'Review bank transfers', 'finance', 'Approve or reject manual bank transfers and credit member wallets.'],
         ['settings.view', 'View configuration', 'settings', 'Read system configuration, products, tiers, fees and limits.'],
         ['settings.general', 'Manage general configuration', 'settings', 'Edit general platform settings.'],
         ['settings.product.manage', 'Configure savings products', 'settings', 'Configure products, interest rates, penalties and maturity.'],
@@ -71,6 +73,7 @@ class RbacSeeder extends Seeder
                 'dashboard.view', 'member.view', 'member.manage', 'kyc.view',
                 'transaction.view', 'withdrawal.review', 'announcement.manage',
                 'settings.contribution.manage', 'support.manage', 'report.view',
+                'payment.view', 'payment.review',
             ],
         ],
         'finance' => [
@@ -80,6 +83,7 @@ class RbacSeeder extends Seeder
                 'dashboard.view', 'wallet.view', 'transaction.view', 'withdrawal.review',
                 'reconciliation.view', 'adjust.approve', 'settings.fee.manage',
                 'settings.limit.manage', 'report.view', 'report.export', 'audit.view',
+                'payment.view', 'payment.review',
             ],
         ],
         'kyc_officer' => [
@@ -94,7 +98,7 @@ class RbacSeeder extends Seeder
             'description' => 'Answers member questions and handles account issue reports.',
             'permissions' => [
                 'dashboard.view', 'member.view', 'kyc.view', 'transaction.view',
-                'support.manage', 'faq.manage',
+                'support.manage', 'faq.manage', 'payment.view',
             ],
         ],
         'auditor' => [
@@ -103,7 +107,7 @@ class RbacSeeder extends Seeder
             'permissions' => [
                 'dashboard.view', 'member.view', 'kyc.view', 'wallet.view',
                 'transaction.view', 'reconciliation.view', 'audit.view',
-                'settings.view', 'report.view', 'report.export',
+                'settings.view', 'report.view', 'report.export', 'payment.view',
             ],
         ],
         'coop_admin' => [
@@ -113,6 +117,7 @@ class RbacSeeder extends Seeder
                 'dashboard.view', 'member.view', 'member.manage', 'kyc.view', 'kyc.review',
                 'wallet.view', 'wallet.hold', 'wallet.adjust', 'transaction.view',
                 'withdrawal.review', 'reconciliation.view',
+                'payment.view', 'payment.review',
                 'settings.view', 'settings.general', 'settings.product.manage',
                 'settings.tier.manage', 'settings.fee.manage', 'settings.limit.manage',
                 'settings.reward.manage', 'settings.contribution.manage',

@@ -28,33 +28,47 @@ class LedgerAccount extends Model
     /* ----------------------------- asset (debit) ---------------------------- */
 
     public const CASH_AT_BANK = '1001';
+
     public const PAYSTACK_CLEARING = '1002';
+
     public const RECEIVABLES = '1003';
+
+    public const MONNIFY_CLEARING = '1004';
 
     /* -------------------- liabilities (credit) = member funds --------------- */
 
     public const MEMBER_WALLET = '2001';
+
     public const MEMBER_SAVINGS = '2002';
+
     public const REWARD_LIABILITY = '2003';
+
     public const DUE_TO_PROVIDER = '2004';
 
     /* ------------------------------- equity --------------------------------- */
 
     public const COOPERATIVE_EQUITY = '3001';
+
     public const RETAINED_EARNINGS = '3002';
 
     /* ----------------------- revenue (credit) = income ---------------------- */
 
     public const FEE_INCOME = '4001';
+
     public const MEMBERSHIP_FEE_INCOME = '4002';
+
     public const COMMISSION_INCOME = '4003';
+
     public const INTEREST_RECOVERED = '4004';
 
     /* ----------------------- expense (debit) = costs ------------------------ */
 
     public const INTEREST_EXPENSE = '5001';
+
     public const REFERRAL_EXPENSE = '5002';
+
     public const REWARD_EXPENSE = '5003';
+
     public const PENALTY_INCOME = '4005';
 
     /** System chart of accounts, seeded once. */
@@ -62,6 +76,7 @@ class LedgerAccount extends Model
         ['code' => self::CASH_AT_BANK, 'name' => 'Cash at Bank', 'type' => 'asset', 'normal_side' => 'debit', 'group' => 'clearing'],
         ['code' => self::PAYSTACK_CLEARING, 'name' => 'Paystack Clearing', 'type' => 'asset', 'normal_side' => 'debit', 'group' => 'clearing'],
         ['code' => self::RECEIVABLES, 'name' => 'Member Receivables', 'type' => 'asset', 'normal_side' => 'debit', 'group' => 'clearing'],
+        ['code' => self::MONNIFY_CLEARING, 'name' => 'Monnify Clearing', 'type' => 'asset', 'normal_side' => 'debit', 'group' => 'clearing'],
         ['code' => self::MEMBER_WALLET, 'name' => 'Member Wallet Funds', 'type' => 'liability', 'normal_side' => 'credit', 'group' => 'member_funds'],
         ['code' => self::MEMBER_SAVINGS, 'name' => 'Member Savings Funds', 'type' => 'liability', 'normal_side' => 'credit', 'group' => 'member_funds'],
         ['code' => self::REWARD_LIABILITY, 'name' => 'Reward Points Liability', 'type' => 'liability', 'normal_side' => 'credit', 'group' => 'rewards'],

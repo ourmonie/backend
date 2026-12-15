@@ -10,6 +10,7 @@ use App\Services\DedicatedAccountService;
 use App\Services\Gateways\FlutterwaveGateway;
 use App\Services\Gateways\GatewayConfig;
 use App\Services\Gateways\GatewayException;
+use App\Services\Gateways\MonnifyGateway;
 use App\Services\Gateways\PaystackGateway;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,9 +29,7 @@ use Illuminate\Support\Facades\Log;
  */
 class AdminPaymentGatewayController extends Controller
 {
-    public function __construct(private readonly DedicatedAccountService $accounts)
-    {
-    }
+    public function __construct(private readonly DedicatedAccountService $accounts) {}
 
     /**
      * Everything the Payments screen needs in one round trip: which gateways
@@ -51,6 +50,10 @@ class AdminPaymentGatewayController extends Controller
                     'url' => route('webhooks.flutterwave'),
                     'event' => 'charge.completed',
                 ],
+                'monnify' => [
+                    'url' => route('webhooks.monnify'),
+                    'event' => 'SUCCESSFUL_TRANSACTION',
+                ],
             ],
             'events' => $this->recentEvents(),
         ]);
@@ -63,7 +66,7 @@ class AdminPaymentGatewayController extends Controller
     public function test(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'gateway' => ['required', 'string', 'in:paystack,flutterwave'],
+            'gateway' => ['required', 'string', 'in:paystack,flutterwave,monnify'],
         ]);
 
         $gateway = $validated['gateway'];
@@ -75,9 +78,11 @@ class AdminPaymentGatewayController extends Controller
         }
 
         try {
-            $result = $gateway === GatewayConfig::PAYSTACK
-                ? PaystackGateway::make()->checkConnection()
-                : FlutterwaveGateway::make()->checkConnection();
+            $result = match ($gateway) {
+                GatewayConfig::PAYSTACK => PaystackGateway::make()->checkConnection(),
+                GatewayConfig::MONNIFY => MonnifyGateway::make()->checkConnection(),
+                default => FlutterwaveGateway::make()->checkConnection(),
+            };
         } catch (GatewayException $exception) {
             Log::warning('Gateway connectivity test failed.', [
                 'gateway' => $gateway,
@@ -104,11 +109,14 @@ class AdminPaymentGatewayController extends Controller
         return response()->json(array_merge($result, [
             'gateway' => $gateway,
             'message' => sprintf(
-                '%s %s keys authenticate. Balance: ₦%s %s.',
-                ucfirst($gateway),
+                '%s %s keys authenticate.%s',
+                GatewayConfig::label($gateway),
                 $result['mode'],
-                $result['balance'] ?? '0.00',
-                $result['currency']
+                // Monnify settles straight to the bank and publishes no
+                // balance, so one is never invented for it.
+                array_key_exists('balance', $result) && $result['balance'] !== null
+                    ? sprintf(' Balance: ₦%s %s.', $result['balance'], $result['currency'])
+                    : ''
             ),
         ]));
     }

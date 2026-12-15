@@ -3,10 +3,13 @@
 namespace App\Services;
 
 use App\Models\Member;
+use App\Models\MemberAccount;
+use App\Models\Setting;
 use App\Models\Wallet;
 use App\Services\Gateways\FlutterwaveGateway;
 use App\Services\Gateways\GatewayConfig;
 use App\Services\Gateways\GatewayException;
+use App\Services\Gateways\MonnifyGateway;
 use App\Services\Gateways\PaystackGateway;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -61,9 +64,11 @@ class DedicatedAccountService
         }
 
         try {
-            return $gateway === GatewayConfig::PAYSTACK
-                ? $this->assignPaystack($member, $wallet)
-                : $this->assignFlutterwave($member, $wallet);
+            return match ($gateway) {
+                GatewayConfig::PAYSTACK => $this->assignPaystack($member, $wallet),
+                GatewayConfig::MONNIFY => $this->assignMonnify($member, $wallet),
+                default => $this->assignFlutterwave($member, $wallet),
+            };
         } catch (GatewayException $exception) {
             // Surfaced, never swallowed: the dashboard shows it and the next
             // wallet load retries.
@@ -105,7 +110,7 @@ class DedicatedAccountService
 
         $result = $gateway->createDedicatedAccount([
             'customer' => $customerCode,
-            'preferred_bank' => (string) \App\Models\Setting::getValue('paystack.preferred_bank', 'wema-bank'),
+            'preferred_bank' => (string) Setting::getValue('paystack.preferred_bank', 'wema-bank'),
             'email' => $user?->email,
             'first_name' => $this->firstName($member->displayName()),
             'last_name' => $this->lastName($member->displayName()),
@@ -139,6 +144,99 @@ class DedicatedAccountService
                 'environment' => $gateway->mode(),
             ],
         ]);
+    }
+
+    /**
+     * Reserve Monnify's permanent virtual account for the member.
+     *
+     * Monnify keys a reservation on the reference WE supply and refuses a
+     * second account for one customer email, so the reference is written to
+     * the wallet before the call is made. A request that times out after
+     * Monnify has already acted is then retried against the same reference,
+     * and the account that reference owns is read back instead of a second
+     * one being requested - which is what keeps an ambiguous failure from
+     * permanently locking a member out of a number they can pay into.
+     */
+    private function assignMonnify(Member $member, Wallet $wallet): Wallet
+    {
+        $gateway = MonnifyGateway::make();
+        $user = $member->user;
+        $email = (string) ($user?->email ?? '');
+
+        if ($email === '') {
+            throw new GatewayException('Monnify needs an email address on the member profile before an account can be reserved.');
+        }
+
+        $contractCode = GatewayConfig::value(GatewayConfig::MONNIFY, 'contract_code');
+
+        if ($contractCode === null) {
+            throw new GatewayException('Monnify has no contract code saved for the selected environment.');
+        }
+
+        $reference = $this->monnifyReference($member, $wallet);
+        $meta = array_merge((array) $wallet->meta, ['monnify_reference' => $reference]);
+
+        // Saved before the provider is called, so the handle survives even if
+        // the call below never returns.
+        $wallet->forceFill(['meta' => $meta])->save();
+
+        try {
+            $result = $gateway->createReservedAccount([
+                'account_reference' => $reference,
+                'account_name' => $member->displayName(),
+                'email' => $email,
+                'customer_name' => $member->displayName(),
+                'contract_code' => $contractCode,
+                'bvn' => $member->bvn ?: null,
+                'nin' => $member->nin ?: ($user->nin ?? null),
+                'preferred_banks' => $this->monnifyPreferredBanks(),
+            ]);
+        } catch (GatewayException $exception) {
+            // Monnify already holds this reservation - the account exists on
+            // their side even though ours never got written. Read it back.
+            $existing = $gateway->fetchReservedAccount($reference);
+
+            if ($existing === null) {
+                throw $exception;
+            }
+
+            $result = $existing;
+        }
+
+        return $this->persist($wallet, [
+            'account_number' => $result['account_number'],
+            'account_name' => $result['account_name'] ?? $member->displayName(),
+            'bank_name' => $result['bank_name'] ?? 'Monnify',
+            'provider' => GatewayConfig::MONNIFY,
+            'provider_customer_code' => $result['reservation_reference'],
+            'provider_reference' => $result['account_reference'],
+            'status' => 'active',
+            'assigned_at' => now(),
+            'meta' => array_merge($meta, [
+                'bank_code' => $result['bank_code'],
+                'environment' => $gateway->mode(),
+            ]),
+        ]);
+    }
+
+    /**
+     * The reference Monnify will know this member by. Stable for the life of
+     * the wallet so a retry never asks for a second account.
+     */
+    private function monnifyReference(Member $member, Wallet $wallet): string
+    {
+        $meta = (array) $wallet->meta;
+        $existing = $meta['monnify_reference'] ?? null;
+
+        return is_string($existing) && $existing !== '' ? $existing : 'OMMN'.$member->id;
+    }
+
+    /** Bank codes typed on the Payments screen, or every partner bank. */
+    private function monnifyPreferredBanks(): array
+    {
+        $raw = (string) Setting::getValue('monnify.preferred_banks', '');
+
+        return array_values(array_filter(array_map('trim', explode(',', $raw))));
     }
 
     private function assignFlutterwave(Member $member, Wallet $wallet): Wallet
@@ -195,7 +293,7 @@ class DedicatedAccountService
             $taken = Wallet::where('account_number', $number)
                 ->where('id', '!=', $wallet->id)
                 ->exists()
-                || \App\Models\MemberAccount::where('account_number', $number)->exists();
+                || MemberAccount::where('account_number', $number)->exists();
 
             if ($taken) {
                 throw new GatewayException('Provider issued an account number already in use.');

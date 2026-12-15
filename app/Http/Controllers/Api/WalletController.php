@@ -3,20 +3,21 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\FeeConfig;
 use App\Models\MemberAccount;
 use App\Models\Transaction;
 use App\Services\AccountProvisioner;
 use App\Services\DedicatedAccountService;
+use App\Services\Gateways\FlutterwaveGateway;
 use App\Services\Gateways\GatewayConfig;
 use App\Services\Gateways\GatewayException;
-use App\Services\Gateways\FlutterwaveGateway;
-use App\Services\Gateways\PaystackGateway;
 use App\Services\Gateways\PayoutService;
+use App\Services\Gateways\PaystackGateway;
 use App\Services\WalletService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -26,8 +27,7 @@ class WalletController extends Controller
         private readonly WalletService $walletService,
         private readonly AccountProvisioner $provisioner,
         private readonly DedicatedAccountService $dedicatedAccounts,
-    ) {
-    }
+    ) {}
 
     public function show(Request $request): JsonResponse
     {
@@ -156,7 +156,7 @@ class WalletController extends Controller
         }
 
         try {
-            \App\Services\Gateways\PaystackGateway::make()
+            PaystackGateway::make()
                 ->requeryDedicatedAccount($wallet->account_number);
 
             return ['message' => 'We asked the bank to re-check. Any transfer on this account will be credited shortly.'];
@@ -227,7 +227,11 @@ class WalletController extends Controller
      */
     public function banks(): JsonResponse
     {
-        $gateway = GatewayConfig::activeGateway();
+        // The rail that pays out is not necessarily the rail that collects:
+        // Monnify can receive but cannot send, so a withdrawal is routed to
+        // whichever payout-capable gateway is ready rather than to whatever
+        // happens to be issuing virtual accounts.
+        $gateway = GatewayConfig::payoutGateway();
 
         if ($gateway === null) {
             return response()->json(['banks' => []]);
@@ -294,7 +298,7 @@ class WalletController extends Controller
         // Nothing is debited until a rail is actually available to carry the
         // money. Taking a balance and then discovering there is no gateway
         // would strand the member.
-        $gateway = GatewayConfig::activeGateway();
+        $gateway = GatewayConfig::payoutGateway();
 
         if ($gateway === null) {
             throw ValidationException::withMessages([
@@ -435,7 +439,7 @@ class WalletController extends Controller
             ]);
         }
 
-        if (! \Illuminate\Support\Facades\Hash::check($request->input('pin'), $user->transaction_pin)) {
+        if (! Hash::check($request->input('pin'), $user->transaction_pin)) {
             throw ValidationException::withMessages(['pin' => ['Incorrect transaction PIN.']]);
         }
     }
@@ -445,7 +449,7 @@ class WalletController extends Controller
      */
     private function resolveFee($member, float $amount): float
     {
-        $fee = \App\Models\FeeConfig::byCode('withdrawal_flat');
+        $fee = FeeConfig::byCode('withdrawal_flat');
 
         if ($fee === null || $member->tier?->code === 'platinum') {
             return $fee?->bearer_member ? 0.0 : 0.0;

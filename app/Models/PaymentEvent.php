@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\QueryException;
 
 /**
  * One row per provider event we have ever been sent. The unique `event_id`
@@ -15,9 +16,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class PaymentEvent extends Model
 {
     public const STATUS_RECEIVED = 'received';
+
     public const STATUS_PROCESSED = 'processed';
+
     public const STATUS_IGNORED = 'ignored';
+
     public const STATUS_FAILED = 'failed';
+
     public const STATUS_DUPLICATE = 'duplicate';
 
     protected $fillable = [
@@ -52,13 +57,30 @@ class PaymentEvent extends Model
                 'reference' => $reference,
                 'status' => self::STATUS_RECEIVED,
             ]);
-        } catch (\Illuminate\Database\QueryException $exception) {
+        } catch (QueryException $exception) {
             // Unique constraint - someone else is on it, or already was.
-            if ((int) $exception->errorInfo[1] === 1062) {
+            if (self::isDuplicateKey($exception)) {
                 return null;
             }
 
             throw $exception;
         }
+    }
+
+    /**
+     * The same "already exists" failure, named differently by every driver.
+     *
+     * Only the drivers' own unique-violation signals count: SQLite reuses
+     * error 19 for every constraint, so a foreign-key or NOT NULL failure
+     * must still surface instead of being mistaken for a replay.
+     */
+    private static function isDuplicateKey(QueryException $exception): bool
+    {
+        $message = strtolower($exception->getMessage());
+
+        return (int) ($exception->errorInfo[1] ?? 0) === 1062            // MySQL / MariaDB
+            || ($exception->errorInfo[0] ?? '') === '23505'              // PostgreSQL
+            || str_contains($message, 'unique constraint failed')        // SQLite
+            || str_contains($message, 'duplicate entry');                // MySQL wording
     }
 }

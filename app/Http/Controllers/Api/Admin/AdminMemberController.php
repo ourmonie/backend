@@ -604,11 +604,13 @@ class AdminMemberController extends Controller
             ]);
         }
 
-        $gateway = GatewayConfig::activeGateway();
+        // Money only leaves through a rail that can send it. Monnify collects
+        // but does not pay out, so this must not be the funding rail.
+        $gateway = GatewayConfig::payoutGateway();
 
         if ($gateway === null) {
             throw ValidationException::withMessages([
-                'account_number' => 'No payment gateway is switched on with a saved key, so there is nowhere to send the money. Turn one on under Settings, Payments first.',
+                'account_number' => 'No payout gateway is switched on with a saved key, so there is nowhere to send the money. Turn one on under Settings, Payments first.',
             ]);
         }
 

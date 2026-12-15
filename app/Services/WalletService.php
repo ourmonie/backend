@@ -22,24 +22,33 @@ class WalletService
     public function __construct(
         private readonly LedgerService $ledger,
         private readonly AccountProvisioner $provisioner,
-    ) {
-    }
+    ) {}
 
     /* ---------------------------------------------------------------------- */
-    /* Funding                                                                */
+    /* Funding */
     /* ---------------------------------------------------------------------- */
 
     /**
-     * A bank transfer landed on the member's dedicated virtual account.
+     * Money landed for a member through a collection rail.
      *
-     * Dr Paystack Clearing   (asset grows - provider owes us)
-     * Cr Member Wallet       (member liability grows)
+     * Dr <rail clearing>   (asset grows - the rail, or the bank, owes us)
+     * Cr Member Wallet     (member liability grows)
+     *
+     * The clearing account follows the rail the money actually came in on:
+     * Paystack and Flutterwave hold it in their own float, Monnify holds it
+     * until it settles to the cooperative's bank, and a member's direct
+     * transfer to the cooperative's bank account is already cash. The
+     * defaults are exactly the original Paystack behaviour, so no existing
+     * caller changes meaning.
+     *
+     * @param  array<string, mixed>  $options  source, clearing_account, channel, description, memo
      */
     public function fundWallet(
         Member $member,
         float $amount,
         ?string $providerReference = null,
         array $meta = [],
+        array $options = [],
     ): Transaction {
         $walletAccount = $this->provisioner->accountFor($member, MemberAccount::TYPE_WALLET);
 
@@ -53,21 +62,21 @@ class WalletService
             'member_id' => $member->id,
             'member_account_id' => $walletAccount->id,
             'amount' => $amount,
-            'channel' => 'bank_transfer',
-            'source' => 'paystack',
-            'description' => 'Wallet funding via bank transfer',
+            'channel' => (string) ($options['channel'] ?? 'bank_transfer'),
+            'source' => (string) ($options['source'] ?? 'paystack'),
+            'description' => (string) ($options['description'] ?? 'Wallet funding via bank transfer'),
             'provider_reference' => $providerReference,
             'occurred_at' => now(),
             'meta' => $meta,
             'lines' => [
-                ['account' => LedgerAccount::PAYSTACK_CLEARING, 'debit' => $amount, 'memo' => 'DVA credit received'],
+                ['account' => (string) ($options['clearing_account'] ?? LedgerAccount::PAYSTACK_CLEARING), 'debit' => $amount, 'memo' => (string) ($options['memo'] ?? 'DVA credit received')],
                 ['member_account_id' => $walletAccount->id, 'credit' => $amount, 'memo' => 'Wallet credited'],
             ],
         ]);
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Settlement                                                              */
+    /* Settlement */
     /* ---------------------------------------------------------------------- */
 
     /**
@@ -94,7 +103,7 @@ class WalletService
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Internal allocation                                                     */
+    /* Internal allocation */
     /* ---------------------------------------------------------------------- */
 
     /**
@@ -145,7 +154,7 @@ class WalletService
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Withdrawals                                                             */
+    /* Withdrawals */
     /* ---------------------------------------------------------------------- */
 
     /**
@@ -384,7 +393,7 @@ class WalletService
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Interest & fees                                                         */
+    /* Interest & fees */
     /* ---------------------------------------------------------------------- */
 
     /**
@@ -434,7 +443,7 @@ class WalletService
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Reward conversion                                                       */
+    /* Reward conversion */
     /* ---------------------------------------------------------------------- */
 
     /**
@@ -461,7 +470,7 @@ class WalletService
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Helpers                                                                 */
+    /* Helpers */
     /* ---------------------------------------------------------------------- */
 
     private function creditGoal(SavingsGoal $goal, float $amount): void

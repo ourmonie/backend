@@ -94,6 +94,30 @@ class AdminSettingsController extends Controller
             'live_secret_key' => 'flutterwave.live_secret_key',
             'live_webhook_hash' => 'flutterwave.live_webhook_hash',
         ],
+        'monnify' => [
+            'enabled' => 'monnify.enabled',
+            'mode' => 'monnify.mode',
+            'test_api_key' => 'monnify.test_api_key',
+            'test_secret_key' => 'monnify.test_secret_key',
+            'test_contract_code' => 'monnify.test_contract_code',
+            'live_api_key' => 'monnify.live_api_key',
+            'live_secret_key' => 'monnify.live_secret_key',
+            'live_contract_code' => 'monnify.live_contract_code',
+            'preferred_banks' => 'monnify.preferred_banks',
+        ],
+        'payment' => [
+            'default_rail' => 'payment.default_rail',
+        ],
+        'bank_transfer' => [
+            'enabled' => 'bank_transfer.enabled',
+            'bank_name' => 'bank_transfer.bank_name',
+            'account_number' => 'bank_transfer.account_number',
+            'account_name' => 'bank_transfer.account_name',
+            'instructions' => 'bank_transfer.instructions',
+            'min_amount' => 'bank_transfer.min_amount',
+            'max_amount' => 'bank_transfer.max_amount',
+            'max_open' => 'bank_transfer.max_open',
+        ],
     ];
 
     private const RULES = [
@@ -108,7 +132,8 @@ class AdminSettingsController extends Controller
     ];
 
     /** Rule sets that need a runtime expression cannot be constants. */
-    private function rules(string $group): array    {
+    private function rules(string $group): array
+    {
         if ($group === 'nin') {
             return [
                 'mode' => ['sometimes', 'string', Rule::in([NinVerification::MODE_MANUAL, NinVerification::MODE_DOJAH])],
@@ -171,7 +196,50 @@ class AdminSettingsController extends Controller
             return $this->gatewayRules('flutterwave');
         }
 
+        if ($group === 'monnify') {
+            return $this->monnifyRules();
+        }
+
+        if ($group === 'payment') {
+            return [
+                'default_rail' => ['sometimes', 'string', Rule::in(['auto', 'paystack', 'flutterwave', 'monnify'])],
+            ];
+        }
+
+        if ($group === 'bank_transfer') {
+            return [
+                'enabled' => ['sometimes', 'boolean'],
+                'bank_name' => ['nullable', 'string', 'max:120'],
+                'account_number' => ['nullable', 'string', 'regex:/^[0-9]{6,20}$/', 'max:20'],
+                'account_name' => ['nullable', 'string', 'max:120'],
+                'instructions' => ['nullable', 'string', 'max:500'],
+                'min_amount' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+                'max_amount' => ['nullable', 'numeric', 'min:0', 'max:1000000000'],
+                'max_open' => ['sometimes', 'integer', 'min:1', 'max:50'],
+            ];
+        }
+
         return self::RULES[$group];
+    }
+
+    /**
+     * Monnify pairs an API key with a secret key and signs its calls with a
+     * contract code, so it carries no public key and no dedicated webhook
+     * secret - `monnify-signature` is keyed with the secret key itself.
+     */
+    private function monnifyRules(): array
+    {
+        return [
+            'enabled' => ['sometimes', 'boolean'],
+            'mode' => ['sometimes', 'string', Rule::in(['test', 'live'])],
+            'test_api_key' => ['nullable', 'string', 'max:200'],
+            'test_secret_key' => ['nullable', 'string', 'max:200'],
+            'test_contract_code' => ['nullable', 'string', 'max:60'],
+            'live_api_key' => ['nullable', 'string', 'max:200'],
+            'live_secret_key' => ['nullable', 'string', 'max:200'],
+            'live_contract_code' => ['nullable', 'string', 'max:60'],
+            'preferred_banks' => ['nullable', 'string', 'max:300'],
+        ];
     }
 
     /**
@@ -312,7 +380,7 @@ class AdminSettingsController extends Controller
 
         // Switching an environment or pasting a key must be reflected in the
         // readiness the Payments screen reads immediately after saving.
-        if (in_array($group, ['paystack', 'flutterwave'], true)) {
+        if (in_array($group, ['paystack', 'flutterwave', 'monnify'], true)) {
             $this->reportGatewayReady($group);
         }
 
@@ -369,6 +437,7 @@ class AdminSettingsController extends Controller
     private static function isSecret(string $key): bool
     {
         return str_ends_with($key, '_secret_key')
+            || str_ends_with($key, '_api_key')
             || str_ends_with($key, '_webhook_secret')
             || str_ends_with($key, '_webhook_hash')
             || str_ends_with($key, '.password')

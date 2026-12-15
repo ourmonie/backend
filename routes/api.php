@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\Admin\AdminBankTransferController;
 use App\Http\Controllers\Api\Admin\AdminContentController;
 use App\Http\Controllers\Api\Admin\AdminDashboardController;
 use App\Http\Controllers\Api\Admin\AdminKycController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Api\Admin\AdminRoleController;
 use App\Http\Controllers\Api\Admin\AdminSettingsController;
 use App\Http\Controllers\Api\AnnouncementController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BankTransferController;
 use App\Http\Controllers\Api\ContentController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\KycController;
@@ -80,6 +82,8 @@ Route::prefix('v1')->group(function () {
         ->name('webhooks.paystack');
     Route::post('/webhooks/flutterwave', [PaymentWebhookController::class, 'flutterwave'])
         ->name('webhooks.flutterwave');
+    Route::post('/webhooks/monnify', [PaymentWebhookController::class, 'monnify'])
+        ->name('webhooks.monnify');
 
     /* Public so the branding the dashboard edits reaches an unauthenticated
        visitor. Design tokens only - never a credential. */
@@ -119,6 +123,14 @@ Route::prefix('v1')->group(function () {
         Route::get('/wallet', [WalletController::class, 'show']);
         Route::get('/banks', [WalletController::class, 'banks']);
         Route::post('/wallet/funding/status', [WalletController::class, 'fundingStatus']);
+
+        /* PRD 21 - direct transfer to the cooperative's own bank account.
+           One reference per request, held until the teller is uploaded. */
+        Route::get('/payments/bank-transfers', [BankTransferController::class, 'options']);
+        Route::post('/payments/bank-transfers', [BankTransferController::class, 'store']);
+        Route::get('/payments/bank-transfers/{reference}', [BankTransferController::class, 'show']);
+        Route::post('/payments/bank-transfers/{reference}/receipt', [BankTransferController::class, 'uploadReceipt']);
+        Route::post('/payments/bank-transfers/{reference}/cancel', [BankTransferController::class, 'cancel']);
         Route::post('/wallet/allocate', [WalletController::class, 'allocate']);
 
         /* Money leaves here, behind a PIN. The ceiling is low enough that
@@ -258,6 +270,17 @@ Route::prefix('v1')->group(function () {
                 ->middleware('permission:settings.general');
             Route::post('/payments/members/{id}/assign-account', [AdminPaymentGatewayController::class, 'assignAccount'])
                 ->middleware('permission:member.manage');
+
+            /* PRD 21 - manual bank transfers: the review queue, the teller,
+               and the approval that credits a member's wallet. */
+            Route::get('/bank-transfers', [AdminBankTransferController::class, 'index'])
+                ->middleware('permission:payment.view');
+            Route::get('/bank-transfers/{id}', [AdminBankTransferController::class, 'show'])
+                ->middleware('permission:payment.view');
+            Route::get('/bank-transfers/{id}/receipt', [AdminBankTransferController::class, 'receipt'])
+                ->middleware('permission:payment.view');
+            Route::post('/bank-transfers/{id}/review', [AdminBankTransferController::class, 'review'])
+                ->middleware('permission:payment.review');
         });
     });
 });

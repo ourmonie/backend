@@ -209,6 +209,13 @@ class PayoutService
             throw new GatewayException('Unknown payment gateway.');
         }
 
+        if (! GatewayConfig::supportsPayout($gateway)) {
+            throw new GatewayException(sprintf(
+                '%s collects payments only and cannot pay out. Choose a payout-capable rail for withdrawals.',
+                GatewayConfig::label($gateway),
+            ));
+        }
+
         if (! GatewayConfig::enabled($gateway) || ! GatewayConfig::ready($gateway)) {
             throw new GatewayException(sprintf(
                 '%s is not switched on with a saved %s key. Payouts are refused until the Payments screen shows it ready.',

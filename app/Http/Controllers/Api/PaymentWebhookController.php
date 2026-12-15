@@ -6,12 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\PaymentEvent;
 use App\Services\Gateways\FlutterwaveGateway;
 use App\Services\Gateways\GatewayConfig;
+use App\Services\Gateways\MonnifyGateway;
 use App\Services\Gateways\PaystackGateway;
 use App\Services\PaymentEngine;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Route;
 
 /**
  * Public, unauthenticated endpoints - the providers call these with no
@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Route;
  *
  *   Paystack    x-paystack-signature  HMAC-SHA512 of the raw body
  *   Flutterwave verif-hash            shared secret echoed back
+ *   Monnify     monnify-signature      HMAC-SHA512 of the raw body
  *
  * A bad signature is refused before the body is parsed as anything useful,
  * so the endpoint cannot be used to plant a payload. Every response is fast
@@ -28,12 +29,10 @@ use Illuminate\Support\Facades\Route;
  */
 class PaymentWebhookController extends Controller
 {
-    public function __construct(private readonly PaymentEngine $engine)
-    {
-    }
+    public function __construct(private readonly PaymentEngine $engine) {}
 
     /* ---------------------------------------------------------------------- */
-    /* Paystack                                                                */
+    /* Paystack */
     /* ---------------------------------------------------------------------- */
 
     public function paystack(Request $request): JsonResponse
@@ -89,7 +88,7 @@ class PaymentWebhookController extends Controller
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Flutterwave                                                             */
+    /* Flutterwave */
     /* ---------------------------------------------------------------------- */
 
     public function flutterwave(Request $request): JsonResponse
@@ -146,7 +145,77 @@ class PaymentWebhookController extends Controller
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Handlers                                                                */
+    /* Monnify */
+    /* ---------------------------------------------------------------------- */
+
+    /**
+     * Reserved-account collections. The event names what Monnify believes
+     * happened; PaymentEngine re-reads the transaction before a kobo moves,
+     * so an unsigned or replayed body can never become money on its own.
+     *
+     * The sandbox signs nothing at all, so an absent header is only ever
+     * accepted while the gateway is pointed at the sandbox - and a header
+     * that IS present must verify in either environment.
+     */
+    public function monnify(Request $request): JsonResponse
+    {
+        $raw = $request->getContent();
+        $signature = (string) $request->header('monnify-signature', '');
+
+        if (! GatewayConfig::enabled(GatewayConfig::MONNIFY)) {
+            return $this->reject('monnify-disabled');
+        }
+
+        if ($signature !== '') {
+            if (! MonnifyGateway::verifySignature($raw, $signature)) {
+                Log::warning('Monnify webhook rejected: signature mismatch.');
+
+                return $this->reject('bad-signature');
+            }
+        } elseif (GatewayConfig::mode(GatewayConfig::MONNIFY) === 'live') {
+            Log::warning('Monnify webhook rejected: live delivery carried no signature.');
+
+            return $this->reject('missing-signature');
+        }
+
+        $event = json_decode($raw, true);
+
+        if (! is_array($event) || ! isset($event['eventType'])) {
+            return $this->accept('unrecognised-payload');
+        }
+
+        $type = (string) $event['eventType'];
+        $data = is_array($event['eventData'] ?? null) ? $event['eventData'] : [];
+        $status = strtoupper((string) ($data['paymentStatus'] ?? ''));
+
+        $isCredit = in_array($type, [
+            'SUCCESSFUL_TRANSACTION',
+            'FAILED_TRANSACTION',
+            'REVERSED_TRANSACTION',
+        ], true) && in_array($status, ['PAID', 'OVERPAID', 'PARTIALLY_PAID'], true);
+
+        if (! $isCredit) {
+            return $this->accept('ignored-event');
+        }
+
+        $identity = $data['transactionReference']
+            ?? $data['paymentReference']
+            ?? json_encode($data);
+
+        $reference = isset($data['paymentReference']) ? (string) $data['paymentReference'] : null;
+
+        return $this->credit(
+            GatewayConfig::MONNIFY,
+            $this->eventId('monnify', $type, ['id' => $identity]),
+            $type,
+            $reference,
+            isset($data['amountPaid']) ? (float) $data['amountPaid'] : null,
+            $event
+        );
+    }
+
+    /* ---------------------------------------------------------------------- */
+    /* Handlers */
     /* ---------------------------------------------------------------------- */
 
     private function credit(
@@ -213,7 +282,7 @@ class PaymentWebhookController extends Controller
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Helpers                                                                 */
+    /* Helpers */
     /* ---------------------------------------------------------------------- */
 
     /**

@@ -2,12 +2,16 @@
 
 namespace App\Services;
 
+use App\Models\LedgerAccount;
 use App\Models\Member;
+use App\Models\MemberAccount;
 use App\Models\PaymentEvent;
 use App\Models\Transaction;
 use App\Services\Gateways\FlutterwaveGateway;
 use App\Services\Gateways\GatewayConfig;
 use App\Services\Gateways\GatewayException;
+use App\Services\Gateways\MonnifyGateway;
+use App\Services\Gateways\PayoutService;
 use App\Services\Gateways\PaystackGateway;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -32,12 +36,11 @@ class PaymentEngine
     public function __construct(
         private readonly WalletService $walletService,
         private readonly DedicatedAccountService $dedicatedAccounts,
-        private readonly \App\Services\Gateways\PayoutService $payouts,
-    ) {
-    }
+        private readonly PayoutService $payouts,
+    ) {}
 
     /* ---------------------------------------------------------------------- */
-    /* Inbound credits                                                         */
+    /* Inbound credits */
     /* ---------------------------------------------------------------------- */
 
     /**
@@ -86,7 +89,7 @@ class PaymentEngine
                 ]);
             }
 
-            $member = $this->resolveMember($payload);
+            $member = $this->resolveMember($provider, $payload);
 
             if ($member === null) {
                 return $this->close(
@@ -116,6 +119,7 @@ class PaymentEngine
                 $charge['amount'],
                 $charge['reference'],
                 ['provider' => $provider, 'event_id' => $eventId, 'channel' => $charge['channel']],
+                $this->fundingOptions($provider),
             ));
 
             $event->forceFill([
@@ -145,7 +149,7 @@ class PaymentEngine
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Outbound state                                                          */
+    /* Outbound state */
     /* ---------------------------------------------------------------------- */
 
     /**
@@ -321,8 +325,30 @@ class PaymentEngine
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Verification                                                            */
+    /* Verification */
     /* ---------------------------------------------------------------------- */
+
+    /**
+     * Which clearing account a rail's collections sit in until they settle.
+     *
+     * Paystack and Flutterwave keep their original posting untouched; Monnify
+     * is new and gets its own float so provider balances stay separable.
+     *
+     * @return array<string, string>
+     */
+    private function fundingOptions(string $provider): array
+    {
+        if ($provider !== GatewayConfig::MONNIFY) {
+            return [];
+        }
+
+        return [
+            'source' => GatewayConfig::MONNIFY,
+            'clearing_account' => LedgerAccount::MONNIFY_CLEARING,
+            'description' => 'Wallet funding via Monnify transfer',
+            'memo' => 'Monnify transfer received',
+        ];
+    }
 
     /**
      * Re-read the charge from the provider. Returns null when the provider
@@ -332,6 +358,10 @@ class PaymentEngine
      */
     private function readCharge(string $provider, ?string $reference, array $payload): ?array
     {
+        if ($provider === GatewayConfig::MONNIFY) {
+            return $this->readMonnifyCharge($reference, $payload);
+        }
+
         if ($provider === GatewayConfig::PAYSTACK) {
             $reference = $reference
                 ?? (string) ($payload['data']['reference'] ?? '')
@@ -388,6 +418,131 @@ class PaymentEngine
     }
 
     /**
+     * Re-read a Monnify charge.
+     *
+     * The event only says what Monnify believes happened; the query endpoint
+     * is what decides whether money is ours to keep. The local reference is
+     * Monnify's own `transactionReference`, which is unique per payment -
+     * `paymentReference` is not always unique, and reusing it would make a
+     * second payment on the same account no-op against the first.
+     *
+     * @return array{amount:float,reference:string,currency:string,channel:?string}|null
+     */
+    private function readMonnifyCharge(?string $reference, array $payload): ?array
+    {
+        $data = is_array($payload['eventData'] ?? null) ? $payload['eventData'] : $payload;
+
+        $paymentReference = trim((string) ($data['paymentReference'] ?? ''));
+        $transactionReference = trim((string) ($data['transactionReference'] ?? ''));
+        $fallback = trim((string) ($reference ?? ''));
+
+        $by = 'paymentReference';
+        $query = $paymentReference;
+
+        if ($query === '') {
+            $by = 'transactionReference';
+            $query = $transactionReference !== '' ? $transactionReference : $fallback;
+        }
+
+        if ($query === '') {
+            return null;
+        }
+
+        $charge = MonnifyGateway::make()->queryTransaction($query, $by);
+
+        if (! $charge['settled']) {
+            return null;
+        }
+
+        if ($charge['currency'] !== 'NGN' || $charge['amount'] <= 0) {
+            return null;
+        }
+
+        if ($charge['status'] !== 'PAID') {
+            // Money did arrive and the actual amount received is what gets
+            // credited, but an over- or under-payment is not ordinary and is
+            // worth a human seeing in the log.
+            Log::warning('Monnify credit settled at a non-standard status.', [
+                'status' => $charge['status'],
+                'payment_reference' => $query,
+                'amount' => $charge['amount'],
+            ]);
+        }
+
+        $local = $charge['transaction_reference'] !== ''
+            ? $charge['transaction_reference']
+            : $charge['reference'];
+
+        return [
+            'amount' => $charge['amount'],
+            'reference' => $local,
+            'currency' => $charge['currency'],
+            'channel' => $charge['channel'],
+        ];
+    }
+
+    /**
+     * Which member owns a Monnify credit?
+     *
+     * Monnify reserved accounts carry the reference WE minted when the
+     * account was issued, and echo it back as `product.reference` - that is
+     * the strongest link available. The account number the money landed on is
+     * the next strongest, and the payer's email is the last resort for a
+     * checkout flow where no reserved account was involved.
+     */
+    private function resolveMonnifyMember(array $payload): ?Member
+    {
+        $data = is_array($payload['eventData'] ?? null) ? $payload['eventData'] : $payload;
+
+        $candidates = [];
+
+        $productReference = $data['product']['reference'] ?? null;
+
+        if (is_string($productReference) && $productReference !== '') {
+            $candidates[] = $productReference;
+        }
+
+        foreach ([
+            $data['accountDetails']['destinationAccountNumber'] ?? null,
+            $data['accountDetails']['accountNumber'] ?? null,
+        ] as $accountNumber) {
+            // A masked number (`*******3241`) is a display value, never an
+            // identity - it must never be matched against anything.
+            if (is_string($accountNumber) && $accountNumber !== '' && ! str_contains($accountNumber, '*')) {
+                $candidates[] = $accountNumber;
+            }
+        }
+
+        foreach (array_unique($candidates) as $candidate) {
+            $member = Member::whereHas(
+                'wallet',
+                fn ($query) => $query->where('provider_reference', $candidate)
+            )->first();
+
+            if ($member !== null) {
+                return $member;
+            }
+
+            $member = Member::whereHas(
+                'wallet',
+                fn ($query) => $query->where('account_number', $candidate)
+            )->first();
+
+            if ($member !== null) {
+                return $member;
+            }
+        }
+
+        $email = strtolower((string) ($data['customer']['email'] ?? ''));
+
+        if ($email !== '') {
+            return Member::whereHas('user', fn ($query) => $query->whereRaw('lower(email) = ?', [$email]))->first();
+        }
+
+        return null;
+    }
+
+    /**
      * Which member owns this money?
      *
      * The dedicated virtual account number is the primary key - it is what
@@ -395,8 +550,12 @@ class PaymentEngine
      * The payer's email is a fallback for checkout flows where no dedicated
      * account is involved.
      */
-    private function resolveMember(array $payload): ?Member
+    private function resolveMember(string $provider, array $payload): ?Member
     {
+        if ($provider === GatewayConfig::MONNIFY) {
+            return $this->resolveMonnifyMember($payload);
+        }
+
         $candidates = [];
 
         foreach ([
@@ -440,7 +599,7 @@ class PaymentEngine
     }
 
     /* ---------------------------------------------------------------------- */
-    /* Helpers                                                                 */
+    /* Helpers */
     /* ---------------------------------------------------------------------- */
 
     private function close(PaymentEvent $event, string $status, string $message): array
@@ -486,7 +645,7 @@ class PaymentEngine
     private function walletBalance(Member $member): float
     {
         return (float) $member->accounts()
-            ->where('type', \App\Models\MemberAccount::TYPE_WALLET)
+            ->where('type', MemberAccount::TYPE_WALLET)
             ->value('balance');
     }
 
@@ -534,4 +693,3 @@ class PaymentEngine
         }
     }
 }
-
