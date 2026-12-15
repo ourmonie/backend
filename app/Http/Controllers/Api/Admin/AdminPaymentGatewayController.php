@@ -26,9 +26,17 @@ use Illuminate\Support\Facades\Log;
  * The two actions are:
  *   - test a gateway: call the provider with the saved key and report back
  *   - assign account: issue a member their dedicated number on demand
+ * plus the paged read of what the gateways have posted to the webhooks.
  */
 class AdminPaymentGatewayController extends Controller
 {
+    /** Page sizes the event log accepts. Ten is the screen's own default. */
+    private const DEFAULT_PER_PAGE = 10;
+
+    private const MIN_PER_PAGE = 5;
+
+    private const MAX_PER_PAGE = 50;
+
     public function __construct(private readonly DedicatedAccountService $accounts) {}
 
     /**
@@ -55,7 +63,40 @@ class AdminPaymentGatewayController extends Controller
                     'event' => 'SUCCESSFUL_TRANSACTION',
                 ],
             ],
-            'events' => $this->recentEvents(),
+        ]);
+    }
+
+    /**
+     * The provider event log, paged.
+     *
+     * It lives on its own screen rather than under the Payments settings
+     * panel because it is a record of what arrived, not configuration: an
+     * operator opens it to answer "did that webhook land?", and a list that
+     * grows without bound has to be able to walk backwards through it. The
+     * page size defaults to ten - enough to read a burst of traffic at a
+     * glance without turning the screen into a wall of rows.
+     *
+     * Only the same four columns the settings screen used to show are
+     * returned: the stored payload itself is never serialized, so nothing a
+     * gateway posted about a payer can leave through this endpoint.
+     */
+    public function events(Request $request): JsonResponse
+    {
+        $perPage = min(self::MAX_PER_PAGE, max(self::MIN_PER_PAGE, (int) $request->input('per_page', self::DEFAULT_PER_PAGE)));
+
+        $page = PaymentEvent::query()
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        return response()->json([
+            'events' => $page->getCollection()->map(fn (PaymentEvent $event) => $this->row($event))->values()->all(),
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+            ],
         ]);
     }
 
@@ -161,22 +202,24 @@ class AdminPaymentGatewayController extends Controller
 
     /* ---------------------------------------------------------------------- */
 
-    /** Recent provider traffic, so an admin can see a webhook actually land. */
-    private function recentEvents(): array
+    /**
+     * One event as the event log shows it.
+     *
+     * Deliberately narrow: id, type, provider, reference, status, error and
+     * the two timestamps. `payload` - whatever the gateway actually posted -
+     * stays on the server.
+     */
+    private function row(PaymentEvent $event): array
     {
-        return PaymentEvent::latest('id')
-            ->take(20)
-            ->get()
-            ->map(fn (PaymentEvent $event) => [
-                'id' => $event->id,
-                'type' => $event->event_type,
-                'provider' => $event->provider,
-                'reference' => $event->reference,
-                'status' => $event->status,
-                'error' => $event->error,
-                'received_at' => optional($event->created_at)->toIso8601String(),
-                'processed_at' => optional($event->processed_at)->toIso8601String(),
-            ])
-            ->all();
+        return [
+            'id' => $event->id,
+            'type' => $event->event_type,
+            'provider' => $event->provider,
+            'reference' => $event->reference,
+            'status' => $event->status,
+            'error' => $event->error,
+            'received_at' => optional($event->created_at)->toIso8601String(),
+            'processed_at' => optional($event->processed_at)->toIso8601String(),
+        ];
     }
 }

@@ -266,6 +266,11 @@ Route::prefix('v1')->group(function () {
                issuing a member their dedicated account number. */
             Route::get('/payments', [AdminPaymentGatewayController::class, 'index'])
                 ->middleware('permission:settings.view');
+            /* The provider event log - its own screen, paged, because it
+               records what arrived rather than configuring anything. The
+               same permission the Payments screen behind it already needs. */
+            Route::get('/payments/events', [AdminPaymentGatewayController::class, 'events'])
+                ->middleware('permission:settings.view');
             Route::post('/payments/test', [AdminPaymentGatewayController::class, 'test'])
                 ->middleware('permission:settings.general');
             Route::post('/payments/members/{id}/assign-account', [AdminPaymentGatewayController::class, 'assignAccount'])

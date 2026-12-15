@@ -200,6 +200,28 @@ class GatewaySettingsTest extends TestCase
 
     /* --------------------------- the payments screen ---------------------- */
 
+    public function test_the_payments_screen_no_longer_carries_the_event_log(): void
+    {
+        $this->admin();
+        $response = $this->getJson('/api/v1/admin/payments')->assertOk();
+        $this->assertNull($response->json('events'));
+    }
+    public function test_provider_events_are_paged_on_their_own_screen(): void
+    {
+        $this->admin();
+        $response = $this->getJson('/api/v1/admin/payments/events')->assertOk();
+        $this->assertIsArray($response->json('events'));
+        $this->assertSame(10, $response->json('meta.per_page'));
+        $this->assertArrayHasKey('total', $response->json('meta'));
+        $this->assertArrayHasKey('last_page', $response->json('meta'));
+        $this->assertArrayHasKey('current_page', $response->json('meta'));
+    }
+    public function test_a_member_without_settings_access_cannot_read_provider_events(): void
+    {
+        $user = User::factory()->create(['is_admin' => false]);
+        Sanctum::actingAs($user);
+        $this->getJson('/api/v1/admin/payments/events')->assertForbidden();
+    }
     public function test_the_payments_screen_lists_monnify_alongside_the_existing_rails(): void
     {
         $this->admin();

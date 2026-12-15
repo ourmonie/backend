@@ -55,6 +55,15 @@ class ContentController extends Controller
                 'support_email' => $this->read('general.support_email', ''),
                 'support_phone' => $this->read('general.support_phone', ''),
                 'theme_color' => $this->read('branding.theme_color', '#1f66f0'),
+                // The two artwork URLs an administrator types into Branding.
+                // They are seeded public and validated as http(s) URLs on
+                // write, so there is nothing secret in them - and without
+                // them here the setting would be configurable yet inert,
+                // with the product quietly falling back to its shipped mark.
+                'branding' => [
+                    'logo_url' => $this->externalUrl('branding.logo_url'),
+                    'favicon_url' => $this->externalUrl('branding.favicon_url'),
+                ],
                 'seo' => [
                     'title' => (string) ($content['site_title'] ?? ''),
                     'description' => (string) ($content['meta_description'] ?? ''),
@@ -110,5 +119,21 @@ class ContentController extends Controller
         $value = Setting::getValue($key, $default);
 
         return is_string($value) ? $value : $default;
+    }
+
+    /**
+     * A configured artwork URL, or an empty string.
+     *
+     * The write path already rejects anything that is not http(s), but a
+     * value could predate that rule or have been written by hand in the
+     * database, and a `javascript:` or `data:` string handed to an `src`
+     * would be a hole where a logo should be. So the scheme is re-checked
+     * here rather than trusted.
+     */
+    private function externalUrl(string $key): string
+    {
+        $value = $this->read($key, '');
+
+        return preg_match('#^https?://#i', $value) === 1 ? $value : '';
     }
 }
