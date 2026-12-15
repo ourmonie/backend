@@ -24,16 +24,14 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\RedirectResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AuthController extends Controller
 {
-    public function __construct(private readonly AccountProvisioner $provisioner)
-    {
-    }
+    public function __construct(private readonly AccountProvisioner $provisioner) {}
 
     /**
      * Apply to join, then create the permanent member account structure.
@@ -45,7 +43,6 @@ class AuthController extends Controller
     {
         $requireReferral = RegistrationController::requireReferral();
         $requireNin = RegistrationController::requireNin();
-        $domains = RegistrationController::allowedEmailDomains();
 
         // Members type addresses however they like - normalise before the
         // rules run so the account always stores a lowercased email (15).
@@ -57,23 +54,7 @@ class AuthController extends Controller
             'name' => ['required', 'string', 'max:120'],
             'email' => [
                 'required', 'string', 'email:rfc', 'max:190', 'unique:users,email',
-                function (string $attribute, mixed $value, callable $fail) use ($domains) {
-                    $domain = strtolower(substr(strrchr((string) $value, '@') ?: '', 1));
-
-                    if (! in_array($domain, $domains, true)) {
-                        $friendly = array_map(
-                            fn (string $host) => match (true) {
-                                str_contains($host, 'gmail') => 'Gmail',
-                                str_contains($host, 'yahoo') => 'Yahoo',
-                                str_contains($host, 'hotmail') => 'Hotmail',
-                                default => $host,
-                            },
-                            $domains
-                        );
-
-                        $fail('Use a '.implode(' or ', $friendly).' address to join. Other email providers are not accepted.');
-                    }
-                },
+                RegistrationController::emailDomainRule(),
             ],
             'phone' => ['required', 'string', 'max:30', 'unique:users,phone'],
             'whatsapp' => ['required', 'string', 'max:30', 'regex:/^[0-9+\s()-]{10,20}$/', 'unique:users,whatsapp'],
@@ -518,6 +499,9 @@ class AuthController extends Controller
         $user->update([
             'password' => $request->input('password'),
             'password_changed_at' => now(),
+            // The credential staff chose for them is gone; the account is
+            // theirs from here on.
+            'must_change_password' => false,
         ]);
 
         return response()->json(['message' => 'Password updated.']);
@@ -526,21 +510,39 @@ class AuthController extends Controller
     /* ------------------------ Profile and sign-in details ------------------ */
 
     /**
-     * Name and phone the member edits outright. Email and password are their
-     * own flows - changing either has to prove it is really the member, and an
-     * email change additionally has to prove control of the new mailbox.
+     * Name, phone and the other identity fields the account stores -
+     * edited outright. Email and password are their own flows: changing
+     * either has to prove it is really the account, and an email change
+     * additionally has to prove control of the new mailbox.
      */
     public function updateProfile(Request $request): JsonResponse
     {
         $request->validate([
             'name' => ['sometimes', 'string', 'min:2', 'max:120'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:20', 'regex:/^[0-9+\s()-]{7,20}$/'],
+            'whatsapp' => ['sometimes', 'nullable', 'string', 'max:30', 'regex:/^[0-9+\s()-]{10,20}$/'],
+            'date_of_birth' => ['sometimes', 'nullable', 'date', 'before_or_equal:today'],
         ], [
             'phone.regex' => 'Enter a valid phone number, for example 08031234567.',
+            'whatsapp.regex' => 'Enter a valid WhatsApp number.',
+            'date_of_birth.before_or_equal' => 'That date of birth is in the future.',
         ]);
 
+        $data = $request->only(['name', 'phone', 'whatsapp', 'date_of_birth']);
+
+        // The same age gate the join form applies.
+        if (! empty($data['date_of_birth'])) {
+            $minAge = RegistrationController::minAge();
+
+            if (Carbon::parse($data['date_of_birth'])->age < $minAge) {
+                throw ValidationException::withMessages([
+                    'date_of_birth' => "Members must be at least {$minAge} years old.",
+                ]);
+            }
+        }
+
         $user = $request->user();
-        $user->update($request->only(['name', 'phone']));
+        $user->update($data);
 
         return response()->json([
             'message' => 'Profile updated.',
@@ -813,6 +815,9 @@ class AuthController extends Controller
         $user->update([
             'password' => $request->input('password'),
             'password_changed_at' => now(),
+            // Resetting through the mailbox proves control of the address, so
+            // a staff-issued credential is retired here as well.
+            'must_change_password' => false,
         ]);
 
         // Password changed: no session anywhere may outlive it.
@@ -1034,12 +1039,17 @@ class AuthController extends Controller
             'name' => $user->name,
             'email' => $user->email,
             'phone' => $user->phone,
+            'whatsapp' => $user->whatsapp,
+            'date_of_birth' => optional($user->date_of_birth)->toDateString(),
             'avatar' => $user->avatar,
             'is_admin' => $user->is_admin,
             'roles' => $user->roleCodes(),
             'permissions' => $user->permissionCodes(),
             'has_transaction_pin' => $user->transaction_pin !== null,
             'onboarded' => $user->onboarded_at !== null,
+            // Set only for an account staff opened: the client routes that
+            // member straight to the change-password screen.
+            'must_change_password' => (bool) $user->must_change_password,
             'passport_photo' => $user->passport_photo,
             // A confirmation link is on its way here; the client shows the
             // pending state until it is clicked or expires.

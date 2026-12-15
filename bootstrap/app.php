@@ -1,5 +1,9 @@
 <?php
 
+use App\Http\Middleware\EnsureAdminAccess;
+use App\Http\Middleware\EnsurePasswordChanged;
+use App\Http\Middleware\EnsurePermission;
+use App\Http\Middleware\ForceJsonAccept;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
@@ -21,11 +25,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // Prepended globally rather than appended to the api group: Laravel's
         // middleware priority sorts auth:sanctum ahead of group middleware, so
         // an appended entry would run too late to affect the auth response.
-        $middleware->prepend(\App\Http\Middleware\ForceJsonAccept::class);
+        $middleware->prepend(ForceJsonAccept::class);
 
         $middleware->alias([
-            'admin' => \App\Http\Middleware\EnsureAdminAccess::class,
-            'permission' => \App\Http\Middleware\EnsurePermission::class,
+            'admin' => EnsureAdminAccess::class,
+            'permission' => EnsurePermission::class,
+            'password.changed' => EnsurePasswordChanged::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

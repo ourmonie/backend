@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Member;
 use App\Models\Setting;
 use App\Services\NinVerification;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -96,6 +97,35 @@ class RegistrationController extends Controller
     public static function minAge(): int
     {
         return (int) Setting::getValue('registration.min_age', 18);
+    }
+
+    /**
+     * The configured address rule, read from settings on every call.
+     *
+     * The public join form and the admin's add-member screen both use it, so
+     * an admin path can never quietly admit a domain the registration form
+     * refuses - the policy stays one policy, wherever the account starts.
+     */
+    public static function emailDomainRule(): Closure
+    {
+        return function (string $attribute, mixed $value, callable $fail) {
+            $domains = self::allowedEmailDomains();
+            $domain = strtolower(substr(strrchr((string) $value, '@') ?: '', 1));
+
+            if (! in_array($domain, $domains, true)) {
+                $friendly = array_map(
+                    fn (string $host) => match (true) {
+                        str_contains($host, 'gmail') => 'Gmail',
+                        str_contains($host, 'yahoo') => 'Yahoo',
+                        str_contains($host, 'hotmail') => 'Hotmail',
+                        default => $host,
+                    },
+                    $domains
+                );
+
+                $fail('Use a '.implode(' or ', $friendly).' address to join. Other email providers are not accepted.');
+            }
+        };
     }
 
     /** "Adebayo Okafor" -> "Adebayo O." - enough to recognise, not enough to harvest. */

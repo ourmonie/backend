@@ -14,7 +14,9 @@ namespace App\Support;
 class EmailTemplates
 {
     private const BRAND = '#1f66f0';
+
     private const INK = '#162756';
+
     private const MUTED = '#5b6b8c';
 
     public static function welcome(string $name, string $memberNumber, string $referralCode): string
@@ -61,6 +63,66 @@ class EmailTemplates
               <tr>
                 <td style="border-radius:12px;background:{$brand};">
                   <a href="{$frontend}/login" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;">Open your dashboard</a>
+                </td>
+              </tr>
+            </table>
+            HTML
+        );
+    }
+
+    /**
+     * The credential staff generated for a new member.
+     *
+     * The password is the one secret in the message, so it gets its own
+     * block and a single instruction: sign in, then choose your own. There is
+     * no link that skips the sign-in screen - the member types the password
+     * the app is already waiting to make them replace.
+     */
+    public static function temporaryPassword(string $name, string $password, string $memberNumber): string
+    {
+        $brand = self::BRAND;
+        $ink = self::INK;
+        $muted = self::MUTED;
+        $frontend = self::frontend();
+        $firstName = e(trim((string) preg_split('/\s+/', trim($name))[0]));
+
+        return self::wrap(
+            'Your OurMonie sign-in details',
+            <<<HTML
+            <h1 style="margin:0 0 8px;font-size:24px;line-height:1.25;color:{$ink};font-weight:800;">Welcome, {$firstName}.</h1>
+            <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:{$muted};">
+              An account has been opened for you at OurMonie Digital Cooperative.
+              These are the details to sign in with.
+            </p>
+
+            <table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:separate;border:1px solid #e4eaf4;border-radius:16px;overflow:hidden;margin:0 0 24px;">
+              <tr>
+                <td style="padding:16px 20px;background:#f7faff;border-bottom:1px solid #e4eaf4;">
+                  <span style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:{$muted};font-weight:700;">Membership number</span>
+                  <div style="margin-top:4px;font-size:20px;font-weight:800;color:{$ink};letter-spacing:.04em;">{$memberNumber}</div>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:16px 20px;">
+                  <span style="font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:{$muted};font-weight:700;">Temporary password</span>
+                  <div style="margin-top:6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:22px;font-weight:800;color:{$brand};letter-spacing:.12em;">{$password}</div>
+                  <p style="margin:8px 0 0;font-size:13px;line-height:1.55;color:{$muted};">
+                    Sign in with your email address and this password. You will be asked to
+                    choose your own before you can do anything else.
+                  </p>
+                </td>
+              </tr>
+            </table>
+
+            <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:{$muted};">
+              Once you are in, upload your passport photograph and complete your identity
+              checks - that is all that is left before your account is fully open.
+            </p>
+
+            <table role="presentation" cellspacing="0" cellpadding="0" style="margin:8px 0 8px;">
+              <tr>
+                <td style="border-radius:12px;background:{$brand};">
+                  <a href="{$frontend}/login" style="display:inline-block;padding:14px 28px;font-size:15px;font-weight:700;color:#ffffff;text-decoration:none;">Sign in</a>
                 </td>
               </tr>
             </table>

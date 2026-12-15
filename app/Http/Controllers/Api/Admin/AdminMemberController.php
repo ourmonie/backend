@@ -2,20 +2,29 @@
 
 namespace App\Http\Controllers\Api\Admin;
 
+use App\Http\Controllers\Api\RegistrationController;
 use App\Http\Controllers\Controller;
 use App\Models\AccountHold;
 use App\Models\Member;
+use App\Models\MemberAccount;
+use App\Models\User;
+use App\Services\AccountProvisioner;
 use App\Services\Auditor;
 use App\Services\Gateways\GatewayConfig;
 use App\Services\Gateways\GatewayException;
 use App\Services\Gateways\PayoutService;
 use App\Services\Notifier;
 use App\Services\WalletService;
+use App\Support\EmailTemplates;
+use App\Support\MailSettings;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * PRD 32 - member management, PRD 2 - membership approval, PRD 20 - account
@@ -71,6 +80,166 @@ class AdminMemberController extends Controller
                 'total' => $members->total(),
             ],
         ]);
+    }
+
+    /**
+     * PRD 32 - staff open an account for someone who cannot use the public
+     * join form.
+     *
+     * The member never sees the generated password: it is emailed to the
+     * address entered here, and the account refuses everything until they
+     * replace it. No photograph is taken on their behalf - they upload their
+     * own and run their own KYC once they are inside.
+     */
+    public function store(Request $request): JsonResponse
+    {
+        // Without delivery there is no way to hand over the credential and
+        // no way for this member ever to sign in, so nothing is created.
+        if (! MailSettings::enabled()) {
+            return response()->json([
+                'message' => 'Email is switched off, so a new member could not receive their sign-in details. Turn it on in Settings → Email first.',
+            ], 422);
+        }
+
+        // Members type addresses however they like - normalise before the
+        // rules run so the account always stores a lowercased email (15).
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => strtolower(trim($request->input('email')))]);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'name' => ['required', 'string', 'max:120'],
+            'email' => [
+                'required', 'string', 'email:rfc', 'max:190', 'unique:users,email',
+                RegistrationController::emailDomainRule(),
+            ],
+            'phone' => ['required', 'string', 'max:30', 'unique:users,phone'],
+            'whatsapp' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+\s()-]{10,20}$/', 'unique:users,whatsapp'],
+            'date_of_birth' => ['required', 'date', 'before_or_equal:today'],
+        ], [
+            'name.required' => "Enter the member's full name.",
+            'email.unique' => 'An account already exists for that email address.',
+            'phone.unique' => 'An account already exists for that phone number.',
+            'whatsapp.unique' => 'An account already exists for that WhatsApp number.',
+            'whatsapp.regex' => 'Enter a valid WhatsApp number.',
+            'date_of_birth.required' => "Enter the member's date of birth.",
+            'date_of_birth.before_or_equal' => 'That date of birth is in the future.',
+        ]);
+
+        if ($validator->fails()) {
+            throw ValidationException::withMessages($validator->errors()->toArray());
+        }
+
+        $data = $validator->validated();
+
+        // The same age gate the join form applies. Membership is 18+, and an
+        // admin path must not be a way around it.
+        $minAge = RegistrationController::minAge();
+        if (Carbon::parse($data['date_of_birth'])->age < $minAge) {
+            throw ValidationException::withMessages([
+                'date_of_birth' => "Members must be at least {$minAge} years old.",
+            ]);
+        }
+
+        $password = $this->temporaryPassword();
+
+        [$user, $member] = DB::transaction(function () use ($data, $password) {
+            $user = User::create([
+                'name' => $data['name'],
+                'email' => $data['email'],
+                'phone' => $data['phone'],
+                'whatsapp' => $data['whatsapp'] ?? null,
+                'date_of_birth' => $data['date_of_birth'],
+                'password' => $password,
+                'is_active' => true,
+                'email_verified_at' => now(),
+                'must_change_password' => true,
+            ]);
+
+            $member = Member::create([
+                'user_id' => $user->id,
+                'member_number' => AccountProvisioner::nextMemberNumber($user->id),
+                'referral_code' => AccountProvisioner::generateReferralCode($data['name']),
+                'membership_status' => 'pending',
+                'kyc_status' => 'not_started',
+                'member_since' => now(),
+            ]);
+
+            // Permanent wallet, savings accounts and reward account - the
+            // same structure every joining member receives.
+            $member = app(AccountProvisioner::class)->provisionFor($member);
+
+            return [$user, $member];
+        });
+
+        // The credential exists only in that mailbox. A message that did not
+        // leave means there is no member: take the account back rather than
+        // leave someone who can neither sign in nor be told why.
+        try {
+            MailSettings::send(
+                $user->email,
+                'Your OurMonie sign-in details',
+                EmailTemplates::temporaryPassword($user->name, $password, (string) $member->member_number)
+            );
+        } catch (\Throwable $exception) {
+            Log::error('Member sign-in details failed to email.', [
+                'error' => $exception->getMessage(),
+                'email' => $user->email,
+            ]);
+
+            User::whereKey($user->id)->delete();
+
+            return response()->json([
+                'message' => 'The member was not created: their sign-in details could not be emailed. Check the SMTP settings in Settings → Email and try again.',
+            ], 502);
+        }
+
+        Auditor::record(
+            'member.created',
+            'member',
+            'Member '.$member->member_number.' ('.$user->name.') created by staff',
+            [],
+            [
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'member_number' => $member->member_number,
+                'membership_status' => $member->membership_status,
+            ],
+            $member,
+        );
+
+        return response()->json([
+            'message' => 'Member created. Sign-in details were emailed to them.',
+            'member' => $this->listPayload($member->fresh(['user', 'tier', 'accounts'])),
+        ], 201);
+    }
+
+    /**
+     * Twelve characters, letters and digits, always satisfying the rule the
+     * sign-in screen enforces. No symbols: this string has to be typed
+     * correctly from an email into a phone.
+     */
+    private function temporaryPassword(): string
+    {
+        $letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+        $digits = '23456789';
+        $pool = $letters.$digits;
+
+        $chars = [
+            $letters[random_int(0, strlen($letters) - 1)],
+            $letters[random_int(0, strlen($letters) - 1)],
+            $digits[random_int(0, strlen($digits) - 1)],
+            $digits[random_int(0, strlen($digits) - 1)],
+        ];
+
+        for ($i = 0; $i < 8; $i++) {
+            $chars[] = $pool[random_int(0, strlen($pool) - 1)];
+        }
+
+        shuffle($chars);
+
+        return implode('', $chars);
     }
 
     public function show(int $id): JsonResponse
@@ -447,8 +616,8 @@ class AdminMemberController extends Controller
         // release, and an administrator closing an account is not a reason
         // to break that promise either.
         $lockedVault = round(
-            (float) $member->accounts()->where('type', \App\Models\MemberAccount::TYPE_VAULT)->value('balance')
-            - app(WalletService::class)->availableBalance($member, \App\Models\MemberAccount::TYPE_VAULT),
+            (float) $member->accounts()->where('type', MemberAccount::TYPE_VAULT)->value('balance')
+            - app(WalletService::class)->availableBalance($member, MemberAccount::TYPE_VAULT),
             2
         );
 

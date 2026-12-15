@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Collection;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
@@ -33,6 +34,7 @@ class User extends Authenticatable
         'is_active',
         'last_login_at',
         'password_changed_at',
+        'must_change_password',
     ];
 
     protected $hidden = [
@@ -54,6 +56,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_admin' => 'boolean',
             'is_active' => 'boolean',
+            'must_change_password' => 'boolean',
         ];
     }
 
@@ -96,7 +99,7 @@ class User extends Authenticatable
      * Memoised roles + their permissions, loaded once per request so the
      * admin middleware never fans out into N+1 queries.
      *
-     * @var \Illuminate\Support\Collection|null
+     * @var Collection|null
      */
     protected $rolePermissionGraph = null;
 

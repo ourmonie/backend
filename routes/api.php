@@ -94,7 +94,10 @@ Route::prefix('v1')->group(function () {
 
     /* --------------------------- Authenticated --------------------------- */
 
-    Route::middleware('auth:sanctum')->group(function () {
+    /* `password.changed` rides with authentication on purpose: an account
+       whose password was chosen by staff reads its own session, ends it, or
+       sets a new password - and nothing else - until it changes. */
+    Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
 
         Route::get('/auth/me', [AuthController::class, 'me']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
@@ -174,6 +177,12 @@ Route::prefix('v1')->group(function () {
 
             Route::get('/members', [AdminMemberController::class, 'index'])
                 ->middleware('permission:member.view');
+
+            /* Staff open an account for someone who cannot or will not use
+               the public form. The member never sees the generated password
+               - it goes to their mailbox, and they replace it on first sign-in. */
+            Route::post('/members', [AdminMemberController::class, 'store'])
+                ->middleware('permission:member.manage');
 
             /* Which members head the Membership listing, and in what order.
                Display configuration, but it decides who the cooperative
