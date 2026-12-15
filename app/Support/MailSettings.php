@@ -52,9 +52,13 @@ class MailSettings
     }
 
     /**
-     * Fire one raw-HTML message. Returns false when email is switched off;
+     * Fire one HTML message. Returns false when email is switched off;
      * transport failures bubble up so the caller can decide whether the
      * failure is fatal (admin test) or best effort (welcome email).
+     *
+     * html() - not raw() - so the part is declared text/html. Sending an
+     * HTML document through raw() labels it text/plain and mail clients
+     * show the markup as source instead of rendering it.
      */
     public static function send(string $to, string $subject, string $html): bool
     {
@@ -62,7 +66,7 @@ class MailSettings
             return false;
         }
 
-        Mail::raw($html, function ($message) use ($to, $subject) {
+        Mail::html($html, function ($message) use ($to, $subject) {
             $message->to($to)->subject($subject);
         });
 
